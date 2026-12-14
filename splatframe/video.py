@@ -43,7 +43,7 @@ def iter_frames(path, width=None, info=None):
     else:
         w, h = info["width"], info["height"]
         vf = []
-    cmd = [_exe("ffmpeg"), "-v", "error", "-i", path, "-map", "0:v:0", *vf,
+    cmd = [_exe("ffmpeg"), "-v", "error", "-noautorotate", "-i", path, "-map", "0:v:0", *vf,
            "-f", "rawvideo", "-pix_fmt", "bgr24", "-"]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=1 << 24)
     frame_bytes = w * h * 3
@@ -72,6 +72,9 @@ def extract_frames(path, indices, out_dir, ext="png", quality=2):
     indices = sorted(set(int(i) for i in indices))
     if not indices:
         return []
+    for f in os.listdir(out_dir):
+        if f.startswith("frame_") and f.endswith("." + ext):
+            os.remove(os.path.join(out_dir, f))
     expr = "+".join(f"eq(n\\,{i})" for i in indices)
     pattern = os.path.join(out_dir, f"frame_%06d.{ext}")
     cmd = [_exe("ffmpeg"), "-v", "error", "-y", "-i", path,

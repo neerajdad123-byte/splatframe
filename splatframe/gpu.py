@@ -43,6 +43,13 @@ class BatchScorer:
 
     def _torch(self, frames):
         import torch
+        if len({f.shape for f in frames}) > 1:
+            sharp, exposure = [], []
+            for f in frames:
+                s, e = self._torch([f])
+                sharp += s
+                exposure += e
+            return sharp, exposure
         if self._kernel is None:
             k = torch.tensor([[0.0, 1.0, 0.0], [1.0, -4.0, 1.0], [0.0, 1.0, 0.0]],
                              dtype=torch.float32, device=self.device).view(1, 1, 3, 3)
@@ -51,10 +58,11 @@ class BatchScorer:
         x = torch.from_numpy(np.stack(frames)).to(self.device, non_blocking=True).float() / 255.0
         lin = torch.where(x <= 0.04045, x / 12.92, ((x + 0.055) / 1.055) ** 2.4)
         b, g, r = lin[..., 0], lin[..., 1], lin[..., 2]
-        y = 0.2126 * r + 0.7152 * g + 0.0722 * b           # (B,H,W)
-        # exposed luma for the exposure penalty (still in [0,1])
-        clip = ((y < 0.02) | (y > 0.98)).float().mean(dim=(1, 2))
-        mean = y.mean(dim=(1, 2))
+        y = 0.2126 * r + 0.7152 * g + 0.0722 * b           # (B,H,W) linear
+        # exposure penalty uses gamma-encoded luma, same as exposure_penalty()
+        enc = 0.2126 * x[..., 2] + 0.7152 * x[..., 1] + 0.0722 * x[..., 0]
+        clip = ((enc < 0.02) | (enc > 0.98)).float().mean(dim=(1, 2))
+        mean = enc.mean(dim=(1, 2))
         exposure = clip + 0.5 * (mean - 0.45).abs()
         yv = y.unsqueeze(1)                                # (B,1,H,W)
         lap = torch.nn.functional.conv2d(yv, self._kernel).squeeze(1)

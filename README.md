@@ -97,8 +97,9 @@ it is installed.
 ## Speed
 
 Two passes: a fast low-resolution scan, then one ffmpeg pass that only encodes the chosen frames.
-On a 4K / 30 fps / 95 s clip (~2 800 frames): roughly 40–60 s to score on CPU at 480 px, faster with
-`--gpu` and torch installed. Full-resolution extraction of 190 frames takes a few seconds.
+On a 4K / 30 fps / 95 s clip (~2 800 frames): roughly 40–60 s to score on CPU at 480 px. GPU scoring
+is on by default and kicks in when torch with CUDA/MPS is installed; turn it off with `--no-gpu`.
+Full-resolution extraction of 190 frames takes a few seconds.
 
 ## Layout
 

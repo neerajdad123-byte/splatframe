@@ -2,6 +2,7 @@
 import csv
 import math
 import os
+import re
 import shutil
 import subprocess
 
@@ -66,7 +67,10 @@ def analyze_video(path, analyze_width=480, limit=None, use_gpu=True, progress_cb
 
 def analyze_images(path, analyze_width=480, use_gpu=True, progress_cb=None):
     import cv2
-    files = sorted(f for f in os.listdir(path) if f.lower().endswith(IMAGE_EXT))
+    def natural(name):
+        return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", name)]
+
+    files = sorted((f for f in os.listdir(path) if f.lower().endswith(IMAGE_EXT)), key=natural)
     if not files:
         raise ValueError(f"no images in {path}")
     scorer = BatchScorer(use_gpu=use_gpu)
@@ -94,12 +98,13 @@ def analyze(source, analyze_width=480, limit=None, use_gpu=True, progress_cb=Non
     return analyze_video(source, analyze_width, limit, use_gpu, progress_cb)
 
 
-def default_count(result):
-    """Postshot's default: two images per second of video."""
+def default_count(result, window_sec=0.5):
+    """Roughly one image per window (Postshot's default is 0.5 s)."""
     if result["kind"] == "images":
         return result["count"]
     info = result["info"]
-    return max(1, int(math.ceil((info["duration"] or info["frames"] / info["fps"]) / 0.5)))
+    duration = info["duration"] or info["frames"] / info["fps"]
+    return max(1, int(math.ceil(duration / window_sec)))
 
 
 def _hamming(a, b):
@@ -130,7 +135,9 @@ def choose(result, count=None, mode="window", window_sec=0.5,
     n = len(scores)
     if n == 0:
         return [], {}
-    count = int(count or (default_count(result) if mode == "window" else n))
+    if not count:
+        count = default_count(result, window_sec) if mode == "window" else n
+    count = int(count)
 
     allowed = np.ones(n, bool)
     if max_exposure is not None:
@@ -140,19 +147,15 @@ def choose(result, count=None, mode="window", window_sec=0.5,
         allowed &= scores >= cut
 
     if mode == "window":
-        if result["kind"] == "video":
-            fps = result["info"]["fps"] or 30.0
-            window = max(1.0, window_sec * fps)
-            idx = select_window(scores, count=count, allowed=allowed)
-        else:
-            idx = select_window(scores, count=count, allowed=allowed)
+        idx = select_window(scores, count=count, allowed=allowed)
     else:
         idx = select_global(scores, count, min_gap=min_gap, allowed=allowed)
 
     if dedupe_distance is not None:
         idx = dedupe(idx, result["hashes"], max_distance=dedupe_distance)
-        if len(idx) < count:
-            idx = _refill(idx, scores, allowed, result["hashes"], count, dedupe_distance)
+    if len(idx) < count:
+        dist = dedupe_distance if dedupe_distance is not None else -1
+        idx = _refill(idx, scores, allowed, result["hashes"], count, dist)
 
     stats = {
         "requested": count,
@@ -169,10 +172,21 @@ def write_selection(result, indices, out_dir, source, ext="png", quality=2):
     names = result.get("names")
     written = []
     if result["kind"] == "images":
+        import cv2
         for i in indices:
             src = os.path.join(source, names[i])
-            dst = os.path.join(out_dir, f"frame_{i:06d}{os.path.splitext(src)[1].lower()}")
-            shutil.copy2(src, dst)
+            have = os.path.splitext(src)[1].lower()
+            want = "." + ext.lower()
+            dst = os.path.join(out_dir, f"frame_{i:06d}{want}")
+            if have == want:
+                shutil.copy2(src, dst)
+            else:
+                img = cv2.imread(src, cv2.IMREAD_COLOR)
+                if img is None:
+                    shutil.copy2(src, dst)
+                else:
+                    opts = [cv2.IMWRITE_JPEG_QUALITY, 100] if want in (".jpg", ".jpeg") else []
+                    cv2.imwrite(dst, img, opts)
             written.append(dst)
     else:
         written = video.extract_frames(source, indices, out_dir, ext=ext, quality=quality)

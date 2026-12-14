@@ -110,6 +110,8 @@ class Worker(QThread):
             result = pipeline.analyze(
                 o["source"], analyze_width=o["analyze_width"],
                 use_gpu=o["gpu"], progress_cb=lambda d, t: self.progress.emit(d, t))
+            if self.isInterruptionRequested():
+                return
             idx, stats = pipeline.choose(
                 result, count=o["count"] or None, mode=o["mode"], window_sec=o["window"],
                 max_exposure=o["max_exposure"], min_sharpness_pct=o["min_sharpness"],
@@ -406,6 +408,15 @@ class MainWindow(QMainWindow):
         self.worker = None
         self.start.setEnabled(True)
         self.status.setText("failed · " + msg)
+
+    def closeEvent(self, event):
+        w = self.worker
+        if w and w.isRunning():
+            w.requestInterruption()
+            if not w.wait(2000):
+                w.terminate()
+                w.wait(1000)
+        event.accept()
 
     def open_out(self):
         if self._last_out and os.path.isdir(self._last_out):
